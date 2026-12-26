@@ -1,17 +1,101 @@
-from sklearn.preprocessing import OneHotEncoder
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MaskGuard</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <h1>MaskGuard</h1>
+  <p>Face mask detection using deep learning</p>
+</header>
+<main>
+  <section class="check">
+    <label class="drop">
+      <input type="file" id="file" accept="image/*">
+      <img id="preview" alt="Selected photo" hidden>
+      <span id="hint">Choose a close-up face photo</span>
+    </label>
+    <div>
+      <div id="result" class="result">
+        <h2 id="label">No photo checked yet</h2>
+        <p id="conf">The result and confidence will show here.</p>
+        <progress id="bar" max="100" value="0"></progress>
+      </div>
+      <button id="btn" disabled>Check mask</button>
+    </div>
+  </section>
 
-numeric_transformer = Pipeline(steps=[
-    ("imputer", SimpleImputer(strategy="median"))
-])
+  <dl class="stats">
+    <div><dt>Model test accuracy</dt><dd id="acc">-</dd></div>
+    <div><dt>Photos checked</dt><dd id="total">0</dd></div>
+    <div><dt>With mask</dt><dd id="with">0</dd></div>
+    <div><dt>Without mask</dt><dd id="without">0</dd></div>
+  </dl>
 
-categorical_transformer = Pipeline(steps=[
-    ("imputer", SimpleImputer(strategy="most_frequent")),
-    ("encoder", OneHotEncoder(handle_unknown="ignore"))
-])
+  <h3>Recent checks</h3>
+  <div class="scroll">
+    <table>
+      <thead><tr><th>Time</th><th>File</th><th>Result</th><th>Confidence</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const names = { WithMask: "Mask on", WithoutMask: "No mask" };
 
-preprocessor = ColumnTransformer(
-    transformers=[
-        ("num", numeric_transformer, numerical_cols),
-        ("cat", categorical_transformer, categorical_cols)
-    ]
-)
+$("file").onchange = () => {
+  const f = $("file").files[0];
+  if (!f) return;
+  $("preview").src = URL.createObjectURL(f);
+  $("preview").hidden = false;
+  $("hint").hidden = true;
+  $("btn").disabled = false;
+  $("result").className = "result";
+  $("label").textContent = "Ready to check";
+  $("conf").textContent = f.name;
+  $("bar").value = 0;
+};
+
+$("btn").onclick = async () => {
+  const body = new FormData();
+  body.append("file", $("file").files[0]);
+  $("btn").disabled = true;
+  $("label").textContent = "Checking...";
+  try {
+    const res = await fetch("/predict", { method: "POST", body });
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.detail);
+    $("result").className = "result " + d.label;
+    $("label").textContent = names[d.label];
+    $("conf").textContent = "Confidence: " + d.confidence + "%";
+    $("bar").value = d.confidence;
+    await loadStats();
+  } catch (e) {
+    $("label").textContent = "Check failed";
+    $("conf").textContent = e.message;
+  }
+  $("btn").disabled = false;
+};
+
+async function loadStats() {
+  const s = await (await fetch("/stats")).json();
+  $("acc").textContent = s.model_accuracy === null ? "N/A" : s.model_accuracy + "%";
+  $("total").textContent = s.total;
+  $("with").textContent = s.WithMask;
+  $("without").textContent = s.WithoutMask;
+  $("rows").replaceChildren(...s.history.map(h => {
+    const tr = document.createElement("tr");
+    [h.time, h.file, names[h.label], h.confidence + "%"].forEach(v => {
+      tr.insertCell().textContent = v;
+    });
+    return tr;
+  }));
+}
+loadStats();
+</script>
+</body>
+</html>
