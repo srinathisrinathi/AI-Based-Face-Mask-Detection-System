@@ -1,12 +1,18 @@
 import json
 
 model = tf.keras.models.load_model("face_mask_model.keras")
+
+# model.tflite
+model.export("saved")
+tflite = tf.lite.TFLiteConverter.from_saved_model("saved").convert()
+open("model.tflite", "wb").write(tflite)
+
+# metrics.json
 test_ds = load_split(find_dataset(), "Test", shuffle=False)
 loss, acc = model.evaluate(test_ds)
-
 with open("metrics.json", "w") as f:
     json.dump({"test_accuracy": float(acc), "test_loss": float(loss)}, f)
 
 from google.colab import files
+files.download("model.tflite")
 files.download("metrics.json")
-files.download("face_mask_model.keras")
