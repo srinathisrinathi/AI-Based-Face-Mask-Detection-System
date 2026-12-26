@@ -1,21 +1,22 @@
-import io
-import json
-import os
+import io, json, os
 from collections import deque
 from datetime import datetime
 
 import numpy as np
-import tensorflow as tf
+from ai_edge_litert.interpreter import Interpreter
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageOps
 
 BASE = os.path.dirname(os.path.abspath(__file__))
-CLASSES = ["WithMask", "WithoutMask"]  # same order as model.py
-IMG_SIZE = (160, 160)
+CLASSES = ["WithMask", "WithoutMask"]
 
-model = tf.keras.models.load_model(os.path.join(BASE, "face_mask_model.keras"))
+interpreter = Interpreter(model_path=os.path.join(BASE, "model.tflite"))
+interpreter.allocate_tensors()
+INPUT = interpreter.get_input_details()[0]["index"]
+OUTPUT = interpreter.get_output_details()[0]["index"]
+
 app = FastAPI(title="MaskGuard")
 app.mount("/static", StaticFiles(directory=os.path.join(BASE, "static")), name="static")
 
@@ -42,8 +43,8 @@ def get_stats():
 
 
 @app.post("/predict")
-def predict(file: UploadFile = File(...)):
-    data = file.file.read(5 * 1024 * 1024 + 1)
+async def predict(file: UploadFile = File(...)):
+    data = await file.read(5 * 1024 * 1024 + 1)
     if len(data) > 5 * 1024 * 1024:
         raise HTTPException(413, "Image must be smaller than 5 MB")
     try:
@@ -51,8 +52,10 @@ def predict(file: UploadFile = File(...)):
     except Exception:
         raise HTTPException(400, "Upload a valid JPG or PNG image")
 
-    arr = np.expand_dims(np.array(img.resize(IMG_SIZE), dtype="float32"), 0)
-    prob = float(model.predict(arr, verbose=0)[0][0])
+    arr = np.expand_dims(np.array(img.resize((160, 160)), dtype="float32"), 0)
+    interpreter.set_tensor(INPUT, arr)
+    interpreter.invoke()
+    prob = float(interpreter.get_tensor(OUTPUT)[0][0])
     label = CLASSES[int(prob > 0.5)]
     confidence = round((prob if prob > 0.5 else 1 - prob) * 100, 2)
 
