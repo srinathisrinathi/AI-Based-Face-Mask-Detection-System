@@ -1,0 +1,38 @@
+name: Train model
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install tensorflow kagglehub matplotlib scikit-learn pillow
+      - name: Train and convert
+        run: |
+          cat > train.py << 'EOF'
+          import json, tensorflow as tf
+          import model as m
+          d = m.find_dataset()
+          train = m.load_split(d, "Train", True)
+          val = m.load_split(d, "Validation", False)
+          test = m.load_split(d, "Test", False)
+          net, base = m.build_model()
+          m.compile_model(net, 1e-3)
+          net.fit(train, validation_data=val, epochs=5)
+          loss, acc = net.evaluate(test)
+          net.export("saved")
+          open("model.tflite", "wb").write(tf.lite.TFLiteConverter.from_saved_model("saved").convert())
+          json.dump({"test_accuracy": float(acc)}, open("metrics.json", "w"))
+          EOF
+          python train.py
+      - name: Save files to repo
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@github.com"
+          git add model.tflite metrics.json
+          git commit -m "Add trained model"
+          git push
